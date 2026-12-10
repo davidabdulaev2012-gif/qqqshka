@@ -55,7 +55,7 @@ footer>*{max-width:612px;margin-inline:auto}
 
 <details id="settings-box">
 <summary>Настройки и API-ключ</summary>
-<input id="key" type="password" placeholder="Ключ: Groq (gsk_…), OpenAI (sk-…) или Gemini (AIza…)" autocomplete="on">
+<input id="key" type="password" placeholder="Ключ: Groq (gsk_…), OpenAI (sk-…) или Gemini (AIza… / AQA…)" autocomplete="on">
 <div id="key-msg"></div>
 <input id="model" placeholder="Модель (пусто = автовыбор)">
 <select id="voice" aria-label="Голос"></select>
@@ -306,7 +306,7 @@ function dataUrlToBase64(dataUrl){
 
 async function ask(text,images,key){
   const isGroq = key.startsWith('gsk_');
-  const isGemini = key.startsWith('AIza');
+  const isGemini = key.startsWith('AIza') || key.startsWith('AQA');
   const hasImg = images && images.length > 0;
 
   // ===== Gemini =====
