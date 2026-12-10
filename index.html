@@ -55,7 +55,7 @@ footer>*{max-width:612px;margin-inline:auto}
 
 <details id="settings-box">
 <summary>Настройки и API-ключ</summary>
-<input id="key" type="password" placeholder="Ключ Groq (gsk_…) или OpenAI (sk-…)" autocomplete="on">
+<input id="key" type="password" placeholder="Ключ: Groq (gsk_…), OpenAI (sk-…) или Gemini (AIza…)" autocomplete="on">
 <div id="key-msg"></div>
 <input id="model" placeholder="Модель (пусто = автовыбор)">
 <select id="voice" aria-label="Голос"></select>
@@ -290,7 +290,7 @@ $('play-raw').onclick=()=>{
   stop();show(t);save();play();
 };
 
-/* ---------- резервный запрос к API прямо с сайта ---------- */
+/* ---------- запросы к API ---------- */
 const PROMPT=`Ты делаешь голосовую шпаргалку по тексту или фотографиям контрольной.
 1. Каждый блок начинай с номера: "Задание 1 — ...".
 2. Если задание ТЕСТ или несколько пунктов подряд, пиши в одну строку: "Задание 1 — первое B, второе C, третье A."
@@ -300,36 +300,114 @@ const PROMPT=`Ты делаешь голосовую шпаргалку по т�
 
 function offline(t){return t.replace(/[*#_>`|•]+/g,' ').trim()}
 
+function dataUrlToBase64(dataUrl){
+  return dataUrl.split(',')[1] || '';
+}
+
 async function ask(text,images,key){
-  const groq=key.startsWith('gsk_');
-  const hasImg=images&&images.length>0;
-  const defaultModel=groq?(hasImg?'qwen/qwen3.8-27b':'openai/gpt-oss-20b'):'gpt-4o-mini';
-  const userContent=hasImg
-    ?[{type:'text',text:text||'Реши задания по инструкции.'},...images.map(url=>({type:'image_url',image_url:{url}}))]
-    :text;
-  const body={model:$('model').value.trim()||defaultModel,messages:[{role:'system',content:PROMPT},{role:'user',content:userContent}]};
-  if(groq&&body.model.includes('gpt-oss')){body.reasoning_effort='low';body.include_reasoning=false}
-  const r=await fetch(groq?'https://api.groq.com/openai/v1/chat/completions':'https://api.openai.com/v1/chat/completions',{
-    method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+key},body:JSON.stringify(body)
+  const isGroq = key.startsWith('gsk_');
+  const isGemini = key.startsWith('AIza');
+  const hasImg = images && images.length > 0;
+
+  // ===== Gemini =====
+  if (isGemini) {
+    const model = $('model').value.trim() || 'gemini-2.0-flash';
+    const parts = [];
+
+    if (text) parts.push({ text: text });
+    else parts.push({ text: 'Реши задания по инструкции.' });
+
+    if (hasImg) {
+      for (const url of images) {
+        parts.push({
+          inline_data: {
+            mime_type: 'image/jpeg',
+            data: dataUrlToBase64(url)
+          }
+        });
+      }
+    }
+
+    const body = {
+      system_instruction: { parts: [{ text: PROMPT }] },
+      contents: [{ role: 'user', parts }]
+    };
+
+    const r = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      }
+    );
+
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error?.message || 'код ' + r.status);
+
+    const content = data.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!content) throw new Error('Пустой ответ от Gemini');
+    return content.trim();
+  }
+
+  // ===== Groq / OpenAI =====
+  const defaultModel = isGroq
+    ? (hasImg ? 'qwen/qwen3.8-27b' : 'openai/gpt-oss-20b')
+    : 'gpt-4o-mini';
+
+  const userContent = hasImg
+    ? [{ type: 'text', text: text || 'Реши задания по инструкции.' },
+       ...images.map(url => ({ type: 'image_url', image_url: { url } }))]
+    : text;
+
+  const body = {
+    model: $('model').value.trim() || defaultModel,
+    messages: [
+      { role: 'system', content: PROMPT },
+      { role: 'user', content: userContent }
+    ]
+  };
+
+  if (isGroq && body.model.includes('gpt-oss')) {
+    body.reasoning_effort = 'low';
+    body.include_reasoning = false;
+  }
+
+  const endpoint = isGroq
+    ? 'https://api.groq.com/openai/v1/chat/completions'
+    : 'https://api.openai.com/v1/chat/completions';
+
+  const r = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer ' + key
+    },
+    body: JSON.stringify(body)
   });
-  const data=await r.json().catch(()=>({}));
-  if(!r.ok)throw new Error(data.error?.message||'код '+r.status);
+
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error?.message || 'код ' + r.status);
   return data.choices[0].message.content.trim();
 }
 
-$('go').onclick=async()=>{
-  const text=$('src').value.trim(),key=$('key').value.trim();
-  if(!text&&!photos.length)return status('Вставьте текст или сфоткайте задание');
-  stop();audio.play().catch(()=>{});
-  $('go').disabled=true;
+$('go').onclick = async () => {
+  const text = $('src').value.trim(), key = $('key').value.trim();
+  if (!text && !photos.length) return status('Вставьте текст или сфоткайте задание');
+  stop();
+  audio.play().catch(() => {});
+  $('go').disabled = true;
   let result;
-  try{
-    result=key?await ask(text,photos,key):offline(text);
-  }catch(e){
-    $('go').disabled=false;return alert('Ошибка: '+e.message);
+  try {
+    result = key ? await ask(text, photos, key) : offline(text);
+  } catch (e) {
+    $('go').disabled = false;
+    return alert('Ошибка: ' + e.message);
   }
-  $('go').disabled=false;
-  show(result);save();play();
+  $('go').disabled = false;
+  show(result);
+  save();
+  play();
 };
 
 function save(){
